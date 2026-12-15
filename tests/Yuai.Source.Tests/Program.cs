@@ -1,0 +1,56 @@
+using Yuai.Source;
+
+var src = """
+source Notes {
+  query summary(tag: String) : String
+  command clear(tag: String) : Result(String, String) invalidates [summary]
+}
+
+component Main {
+  fun render {
+    <Column>
+      {when Notes.summary(tag: "win") {
+        Ready(msg) => <Text>{msg}</Text>
+      }}
+      <Button onClick={Notes.clear(tag: "win")}>"Clear"</Button>
+    </Column>
+  }
+}
+""";
+
+var bundle = YuaiHost.CompileSource(src);
+var count = 7;
+var sources = new Dictionary<string, SourceBinding>
+{
+    ["Notes"] = new SourceBinding()
+        .Query("summary", args => $"{args["tag"]}:{count}")
+        .Command("clear", args => { count = 0; return $"cleared:{args["tag"]}"; })
+};
+
+using var host = new YuaiHost(bundle, new YuaiRoute("/"), YuaiTarget.DefaultWeb(), sources);
+var initial = host.CurrentSnapshot.Nodes[0].InlineText();
+if (!initial.Contains("win:7")) throw new Exception($"Expected win:7, got {initial}");
+
+static uint? FindTag(IEnumerable<YuaiNode> nodes, string tag)
+{
+    foreach (var n in nodes)
+    {
+        if (n.Tag == tag) return n.Id;
+        var child = FindTag(n.Children, tag);
+        if (child is not null) return child;
+    }
+    return null;
+}
+
+var btnId = FindTag(host.CurrentSnapshot.Nodes, "Button") ?? throw new Exception("Button not found");
+host.SendUserEvent(btnId, "click");
+var after = host.CurrentSnapshot.Nodes[0].InlineText();
+if (!after.Contains("win:0")) throw new Exception($"Expected win:0 after invalidation, got {after}");
+
+var snap = host.SaveSnapshot();
+var secret = System.Text.Encoding.UTF8.GetBytes("dotnet-secret");
+var signed = YuaiHost.SignSnapshot(snap, secret);
+var verified = YuaiHost.VerifySnapshot(signed, secret);
+if (!verified.SequenceEqual(snap)) throw new Exception("Snapshot sign/verify roundtrip mismatch");
+
+Console.WriteLine("Yuai.Source (.NET P/Invoke -> libyuai) end-to-end test PASSED!");

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Yuai.Source</AssemblyName>
+    <RootNamespace>Yuai.Source</RootNamespace>
+    <Description>Pure .NET / C# source runtime (P/Invoke FFI to libyuai) with zero UI toolkit dependencies.</Description>
+  </PropertyGroup>
+</Project>
