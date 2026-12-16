@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout yuai-source-dotnet
+        uses: actions/checkout@v4
+        with:
+          path: yuai-source-dotnet
+
+      - name: Checkout yuai
+        uses: actions/checkout@v4
+        with:
+          repository: yuai-design/yuai
+          path: yuai
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build libyuai
+        run: cargo build --release --manifest-path yuai/Cargo.toml
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run smoke tests
+        working-directory: yuai-source-dotnet
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/yuai/target/release
+          YUAI_LIB_PATH: ${{ github.workspace }}/yuai/target/release/libyuai.so
+        run: dotnet run --project tests/Yuai.Source.Tests
