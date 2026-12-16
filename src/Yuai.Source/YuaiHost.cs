@@ -144,6 +144,170 @@ public sealed class YuaiHost : IDisposable
         return NativeBridge.TakeString(NativeBridge.yuai_vm_stats_json(_handle)) ?? "{}";
     }
 
+    /// <summary>
+    /// `yuai-wire/v1` Server -> Client VM handoff envelope.
+    /// Snapshots the live VM, signs it with `SignSnapshot`, and returns a base64-encoded `HandoffEnvelope`.
+    /// </summary>
+    public HandoffEnvelope Handoff(
+        byte[] secret,
+        string bundleUrl,
+        string bridgeUrl,
+        string mode = "hydrate",
+        string? bundleHash = null
+    )
+    {
+        var raw = SaveSnapshot();
+        var signed = SignSnapshot(raw, secret);
+        var b64 = Convert.ToBase64String(signed);
+        return new HandoffEnvelope(1, bundleUrl, b64, bridgeUrl, mode, bundleHash);
+    }
+
+    /// <summary>
+    /// `yuai-wire/v1` Source Bridge batch handler (`POST <bridge_url>`).
+    /// </summary>
+    public BridgeBatchResponse HandleBridgeBatch(BridgeBatchRequest envelope) =>
+        HandleBridgeBatch(envelope.Requests);
+
+    /// <summary>
+    /// `yuai-wire/v1` Source Bridge batch handler (`POST <bridge_url>`).
+    /// </summary>
+    public BridgeBatchResponse HandleBridgeBatch(IEnumerable<BridgeRequest> requests)
+    {
+        var responses = new List<BridgeResponse>();
+
+        foreach (var req in requests)
+        {
+            if (req.Op is "subscribe" or "refresh")
+            {
+                var demandId = req.DemandId ?? "";
+                var sourceName = req.Source ?? "";
+                var queryName = req.Query ?? "";
+                var args = ExtractArgs(req.Args);
+
+                SourceBinding.SourceHandler? handler = null;
+                if (_sources.TryGetValue(sourceName, out var binding))
+                {
+                    if (!binding.Queries.TryGetValue(queryName, out handler))
+                        binding.Streams.TryGetValue(queryName, out handler);
+                }
+
+                if (handler is null)
+                {
+                    responses.Add(new BridgeResponse
+                    {
+                        Type = "data_result",
+                        DemandId = demandId,
+                        Ok = false,
+                        Value = $"Unbound query {sourceName}.{queryName}",
+                    });
+                    continue;
+                }
+
+                try
+                {
+                    var val = handler(args);
+                    responses.Add(new BridgeResponse
+                    {
+                        Type = "data_result",
+                        DemandId = demandId,
+                        Ok = true,
+                        Value = val,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    responses.Add(new BridgeResponse
+                    {
+                        Type = "data_result",
+                        DemandId = demandId,
+                        Ok = false,
+                        Value = ex.Message,
+                    });
+                }
+            }
+            else if (req.Op == "command")
+            {
+                var cmdId = req.CommandId ?? 0;
+                var sourceName = req.Source ?? "";
+                var cmdName = req.Command ?? "";
+                var args = ExtractArgs(req.Args);
+
+                if (!_sources.TryGetValue(sourceName, out var binding) ||
+                    !binding.Commands.TryGetValue(cmdName, out var handler))
+                {
+                    responses.Add(new BridgeResponse
+                    {
+                        Type = "command_result",
+                        CommandId = cmdId,
+                        Ok = false,
+                        Value = $"Unbound command {sourceName}.{cmdName}",
+                    });
+                    continue;
+                }
+
+                try
+                {
+                    var val = handler(args);
+                    responses.Add(new BridgeResponse
+                    {
+                        Type = "command_result",
+                        CommandId = cmdId,
+                        Ok = true,
+                        Value = val,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    responses.Add(new BridgeResponse
+                    {
+                        Type = "command_result",
+                        CommandId = cmdId,
+                        Ok = false,
+                        Value = ex.Message,
+                    });
+                }
+            }
+            // `unsubscribe` produces no wire response.
+        }
+
+        return new BridgeBatchResponse { Responses = responses };
+    }
+
+    /// <summary>
+    /// Parse a `yuai-wire/v1` JSON bridge batch (either `{ "requests": [...] }` or `[...]`)
+    /// and return the serialized `{ "responses": [...] }` JSON string.
+    /// </summary>
+    public string HandleBridgeBatchJson(string requestJson)
+    {
+        using var doc = JsonDocument.Parse(requestJson);
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        {
+            var list = JsonSerializer.Deserialize<List<BridgeRequest>>(requestJson) ?? new List<BridgeRequest>();
+            return HandleBridgeBatch(list).ToJson();
+        }
+        var envelope = JsonSerializer.Deserialize<BridgeBatchRequest>(requestJson) ?? new BridgeBatchRequest();
+        return HandleBridgeBatch(envelope).ToJson();
+    }
+
+    private static Dictionary<string, object?> ExtractArgs(Dictionary<string, JsonElement>? raw)
+    {
+        var map = new Dictionary<string, object?>();
+        if (raw is null) return map;
+        foreach (var kv in raw)
+        {
+            map[kv.Key] = kv.Value.ValueKind switch
+            {
+                JsonValueKind.String => kv.Value.GetString(),
+                JsonValueKind.Number => kv.Value.TryGetInt64(out var l) ? l : kv.Value.GetDouble(),
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.Null => null,
+                _ => kv.Value.Clone(),
+            };
+        }
+        return map;
+    }
+
     private void DispatchRaw(string inputJson)
     {
         EnsureOpen();

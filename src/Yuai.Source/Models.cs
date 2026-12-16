@@ -130,3 +130,64 @@ public sealed class TreeSnapshot
     public static TreeSnapshot FromJson(string json) =>
         JsonSerializer.Deserialize<TreeSnapshot>(json) ?? new TreeSnapshot();
 }
+
+/// <summary>
+/// Server -> Client VM handoff envelope (`yuai-wire/v1`).
+/// </summary>
+public sealed record HandoffEnvelope(
+    [property: JsonPropertyName("version")] int Version,
+    [property: JsonPropertyName("bundle_url")] string BundleUrl,
+    [property: JsonPropertyName("snapshot")] string Snapshot,
+    [property: JsonPropertyName("bridge_url")] string BridgeUrl,
+    [property: JsonPropertyName("mode")] string Mode = "hydrate",
+    [property: JsonPropertyName("bundle_hash"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BundleHash = null
+)
+{
+    public string ToJson() => JsonSerializer.Serialize(this);
+}
+
+/// <summary>
+/// Incoming Client VM -> Server Sources request (`yuai-wire/v1`).
+/// </summary>
+public sealed class BridgeRequest
+{
+    [JsonPropertyName("op")] public string Op { get; set; } = "";
+    [JsonPropertyName("demand_id")] public string? DemandId { get; set; }
+    [JsonPropertyName("command_id")] public uint? CommandId { get; set; }
+    [JsonPropertyName("source")] public string? Source { get; set; }
+    [JsonPropertyName("query")] public string? Query { get; set; }
+    [JsonPropertyName("command")] public string? Command { get; set; }
+    [JsonPropertyName("args")] public Dictionary<string, JsonElement>? Args { get; set; }
+}
+
+/// <summary>
+/// Batched HTTP POST body for `POST <bridge_url>` (`yuai-wire/v1`).
+/// </summary>
+public sealed class BridgeBatchRequest
+{
+    [JsonPropertyName("requests")] public List<BridgeRequest> Requests { get; set; } = new();
+}
+
+/// <summary>
+/// Outgoing Server Sources -> Client VM response (`yuai-wire/v1`).
+/// </summary>
+public sealed class BridgeResponse
+{
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("demand_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? DemandId { get; set; }
+    [JsonPropertyName("command_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? CommandId { get; set; }
+    [JsonPropertyName("ok"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Ok { get; set; }
+    [JsonPropertyName("value"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public object? Value { get; set; }
+    [JsonPropertyName("op"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Op { get; set; }
+    [JsonPropertyName("demands"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? Demands { get; set; }
+}
+
+/// <summary>
+/// Batched HTTP POST response from `POST <bridge_url>` (`yuai-wire/v1`).
+/// </summary>
+public sealed class BridgeBatchResponse
+{
+    [JsonPropertyName("responses")] public List<BridgeResponse> Responses { get; set; } = new();
+
+    public string ToJson() => JsonSerializer.Serialize(this);
+}
