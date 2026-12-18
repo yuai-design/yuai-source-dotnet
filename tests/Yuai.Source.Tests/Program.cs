@@ -1,6 +1,7 @@
 using Yuai.Source;
 
 var src = """
+use generic.*
 source Notes {
   query summary(tag: String) : String
   command clear(tag: String) : Result(String, String) invalidates [summary]
